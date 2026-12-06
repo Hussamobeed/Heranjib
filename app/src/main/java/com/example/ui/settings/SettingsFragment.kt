@@ -192,7 +192,7 @@ class SettingsFragment : Fragment() {
                 val result = com.example.update.GitHubUpdateManager.checkForUpdate()
                 if (!isAdded || _binding == null) return@launch
                 binding.btnCheckUpdate.isEnabled = true
-                binding.btnCheckUpdate.text = "التحقق من التحديثات (GitHub)"
+                binding.btnCheckUpdate.text = "التحقق من التحديثات"
                 when (result) {
                     is com.example.update.UpdateCheckResult.UpdateAvailable -> {
                         com.example.update.UpdateUiHelper.showUpdateAvailableDialog(
@@ -278,18 +278,45 @@ class SettingsFragment : Fragment() {
         binding.containerSmsSamples.removeAllViews()
         binding.tvSmsSamplesEmpty.visibility = if (rules.isEmpty()) View.VISIBLE else View.GONE
 
-        val pad = (10 * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val pad = (12 * density).toInt()
+        val marginBottom = (8 * density).toInt()
         for (rule in rules) {
+            val card = com.google.android.material.card.MaterialCardView(ctx).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, 0, marginBottom) }
+                radius = 12 * density
+                cardElevation = 0f
+                strokeWidth = (1 * density).toInt().coerceAtLeast(1)
+                setCardBackgroundColor(androidx.core.content.ContextCompat.getColor(ctx, com.example.R.color.m3_surface))
+                strokeColor = androidx.core.content.ContextCompat.getColor(ctx, com.example.R.color.m3_surface_variant)
+            }
             val row = android.widget.LinearLayout(ctx).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, pad / 2, 0, pad / 2)
+                setPadding(pad, pad, pad, pad)
             }
-            val info = android.widget.TextView(ctx).apply {
+            val textCol = android.widget.LinearLayout(ctx).apply {
                 layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                text = "الرقم: ${rule.linkedPhone}\n${rule.sampleText}"
-                textSize = 13f
+                orientation = android.widget.LinearLayout.VERTICAL
             }
+            val phoneView = android.widget.TextView(ctx).apply {
+                text = rule.linkedPhone
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(androidx.core.content.ContextCompat.getColor(ctx, com.example.R.color.m3_primary))
+            }
+            val sampleView = android.widget.TextView(ctx).apply {
+                text = rule.sampleText
+                textSize = 12.5f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(androidx.core.content.ContextCompat.getColor(ctx, com.example.R.color.m3_on_surface_variant))
+            }
+            textCol.addView(phoneView)
+            textCol.addView(sampleView)
             val btnDelete = com.google.android.material.button.MaterialButton(
                 ctx,
                 null,
@@ -304,9 +331,10 @@ class SettingsFragment : Fragment() {
                     }
                 }
             }
-            row.addView(info)
+            row.addView(textCol)
             row.addView(btnDelete)
-            binding.containerSmsSamples.addView(row)
+            card.addView(row)
+            binding.containerSmsSamples.addView(card)
         }
     }
 
