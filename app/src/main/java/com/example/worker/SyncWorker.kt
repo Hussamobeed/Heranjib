@@ -33,7 +33,12 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
             if(!link.configured)return@withLock Result.success()
             val db=AppDatabase.getDatabase(context); val dao=db.appDao()
             fun id(kind:String,value:Long)=UUID.nameUUIDFromBytes("${link.installationId}:$kind:$value".toByteArray(Charsets.UTF_8)).toString()
-            fun empty()=JSONObject().put("vouchers",JSONArray()).put("transactions",JSONArray()).put("logs",JSONArray()).put("appVersion",BuildConfig.VERSION_NAME)
+            val sampleRulesJson=JSONArray().apply{
+                com.example.core.parser.SmsSampleRuleStore(context).getAll().forEach{r->
+                    put(JSONObject().put("id",r.id).put("sampleText",r.sampleText).put("linkedPhone",r.linkedPhone).put("createdAt",r.createdAt))
+                }
+            }
+            fun empty()=JSONObject().put("vouchers",JSONArray()).put("transactions",JSONArray()).put("logs",JSONArray()).put("sampleRules",sampleRulesJson).put("appVersion",BuildConfig.VERSION_NAME)
             var logsEnabled=false
             try {
                 check(link.request("sync",empty()).optBoolean("accepted"))

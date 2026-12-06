@@ -259,6 +259,9 @@ class SettingsFragment : Fragment() {
                         linkedPhone = etPhone.text.toString()
                     )
                     renderSmsSampleRules()
+                    if (com.example.integration.SabaLink(ctx).configured) {
+                        com.example.worker.SyncWorker.enqueue(ctx)
+                    }
                     Toast.makeText(ctx, "تم حفظ النموذج", Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 } catch (e: IllegalArgumentException) {
@@ -296,6 +299,9 @@ class SettingsFragment : Fragment() {
                 setOnClickListener {
                     com.example.core.parser.SmsSampleRuleStore(ctx).delete(rule.id)
                     renderSmsSampleRules()
+                    if (com.example.integration.SabaLink(ctx).configured) {
+                        com.example.worker.SyncWorker.enqueue(ctx)
+                    }
                 }
             }
             row.addView(info)
