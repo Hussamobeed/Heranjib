@@ -7,9 +7,14 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.setupWithNavController
 import com.example.databinding.ActivityMainBinding
+import com.example.update.GitHubUpdateManager
+import com.example.update.UpdateCheckResult
+import com.example.update.UpdateUiHelper
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
   
@@ -67,6 +72,19 @@ class MainActivity : AppCompatActivity() {
             e.printStackTrace()
         }
     }
+
+    checkForAppUpdateIfDue()
+  }
+
+  private fun checkForAppUpdateIfDue() {
+      if (!GitHubUpdateManager.shouldRunAutoCheck(this)) return
+      GitHubUpdateManager.markAutoCheckDone(this)
+      lifecycleScope.launch {
+          val result = GitHubUpdateManager.checkForUpdate()
+          if (result is UpdateCheckResult.UpdateAvailable && !isFinishing && !isDestroyed) {
+              UpdateUiHelper.showUpdateAvailableDialog(this@MainActivity, lifecycleScope, result.release)
+          }
+      }
   }
 
   private fun requestRequiredPermissions() {

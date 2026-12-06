@@ -6,5 +6,6 @@ data class SmsParsedResult(
     val rawMessage: String,
     val timestamp: Long,
     val isValid: Boolean,
-    val reason: String? = null
+    val reason: String? = null,
+    val matchedBySample: Boolean = false
 )

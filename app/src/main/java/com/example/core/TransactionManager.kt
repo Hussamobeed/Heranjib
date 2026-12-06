@@ -39,14 +39,23 @@ class TransactionManager(
 
                 // Fetch valid categories to ensure we only match exact category amounts
                 val validCategories = dao.getAllCategoriesList().mapNotNull { it.name.toIntOrNull() }
+                val sampleRules = com.example.core.parser.SmsSampleRuleStore(context).getAll()
 
                 // 2. Parse SMS
-                val parsedResult = com.example.core.parser.SmsParserEngine.parse(sms.body, sms.timestamp, validCategories)
+                val parsedResult = com.example.core.parser.SmsParserEngine.parse(
+                    sms.body,
+                    sms.timestamp,
+                    validCategories,
+                    sampleRules
+                )
                 
                 if (!parsedResult.isValid) {
                     log("WARNING", "فشل تحليل الرسالة - السبب: ${parsedResult.reason}")
                     dao.updateSmsMessage(sms.copy(status = "REJECTED", errorMessage = parsedResult.reason))
                     return@withLock true
+                }
+                if (parsedResult.matchedBySample) {
+                    log("INFO", "تم ربط الرسالة برقم العميل عبر النموذج المحفوظ: ${parsedResult.phoneNumber}")
                 }
 
                 val amountStr = parsedResult.amount.toString()

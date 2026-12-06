@@ -39,13 +39,15 @@ class SmsParserTestActivity : AppCompatActivity() {
                 
                 // For test purposes if no categories exist, add 100 as dummy
                 val testCategories = if (validCategories.isEmpty()) listOf(100) else validCategories
+                val sampleRules = com.example.core.parser.SmsSampleRuleStore(this@SmsParserTestActivity).getAll()
 
-                val result = SmsParserEngine.parse(rawText, System.currentTimeMillis(), testCategories)
+                val result = SmsParserEngine.parse(rawText, System.currentTimeMillis(), testCategories, sampleRules)
                 
                 val output = """
                     Phone: ${result.phoneNumber ?: "N/A"}
                     Amount: ${result.amount ?: "N/A"}
                     Valid: ${result.isValid}
+                    SampleMatch: ${result.matchedBySample}
                     Reason: ${result.reason}
                 """.trimIndent()
                 

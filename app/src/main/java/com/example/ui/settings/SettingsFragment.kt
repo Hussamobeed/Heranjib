@@ -178,6 +178,130 @@ class SettingsFragment : Fragment() {
         binding.btnImportCsv.setOnClickListener {
             importBackupLauncher.launch("application/zip")
         }
+
+        setupSmsSampleRulesUi()
+        setupGitHubUpdateUi()
+    }
+
+    private fun setupGitHubUpdateUi() {
+        binding.tvCurrentVersion.text = "الإصدار الحالي: ${com.example.BuildConfig.VERSION_NAME}"
+        binding.btnCheckUpdate.setOnClickListener {
+            binding.btnCheckUpdate.isEnabled = false
+            binding.btnCheckUpdate.text = "جاري التحقق..."
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result = com.example.update.GitHubUpdateManager.checkForUpdate()
+                if (!isAdded || _binding == null) return@launch
+                binding.btnCheckUpdate.isEnabled = true
+                binding.btnCheckUpdate.text = "التحقق من التحديثات (GitHub)"
+                when (result) {
+                    is com.example.update.UpdateCheckResult.UpdateAvailable -> {
+                        com.example.update.UpdateUiHelper.showUpdateAvailableDialog(
+                            requireContext(),
+                            viewLifecycleOwner.lifecycleScope,
+                            result.release
+                        )
+                    }
+                    is com.example.update.UpdateCheckResult.UpToDate -> {
+                        Toast.makeText(
+                            requireContext(),
+                            "أنت تستخدم أحدث إصدار (${result.currentVersion})",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    is com.example.update.UpdateCheckResult.Error -> {
+                        Toast.makeText(requireContext(), result.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setupSmsSampleRulesUi() {
+        renderSmsSampleRules()
+        binding.btnAddSmsSample.setOnClickListener {
+            showAddSmsSampleDialog()
+        }
+    }
+
+    private fun showAddSmsSampleDialog() {
+        val ctx = requireContext()
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val container = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val etSample = android.widget.EditText(ctx).apply {
+            hint = "الصق نص الرسالة النموذجية هنا"
+            minLines = 3
+            maxLines = 6
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        val etPhone = android.widget.EditText(ctx).apply {
+            hint = "رقم الهاتف المرتبط (مثال: 771234567)"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+        }
+        container.addView(etSample)
+        container.addView(etPhone)
+
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("إضافة نموذج رسالة بدون رقم")
+            .setMessage("سيتم ربط أي رسالة مطابقة لهذا النموذج (مع اختلاف المبلغ والرصيد) بالرقم المحدد، بشرط أن يطابق المبلغ سعر فئة مخزنة.")
+            .setView(container)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    com.example.core.parser.SmsSampleRuleStore(ctx).add(
+                        sampleText = etSample.text.toString(),
+                        linkedPhone = etPhone.text.toString()
+                    )
+                    renderSmsSampleRules()
+                    Toast.makeText(ctx, "تم حفظ النموذج", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                } catch (e: IllegalArgumentException) {
+                    Toast.makeText(ctx, e.message ?: "بيانات غير صالحة", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun renderSmsSampleRules() {
+        val ctx = requireContext()
+        val rules = com.example.core.parser.SmsSampleRuleStore(ctx).getAll()
+        binding.containerSmsSamples.removeAllViews()
+        binding.tvSmsSamplesEmpty.visibility = if (rules.isEmpty()) View.VISIBLE else View.GONE
+
+        val pad = (10 * resources.displayMetrics.density).toInt()
+        for (rule in rules) {
+            val row = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, pad / 2, 0, pad / 2)
+            }
+            val info = android.widget.TextView(ctx).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                text = "الرقم: ${rule.linkedPhone}\n${rule.sampleText}"
+                textSize = 13f
+            }
+            val btnDelete = com.google.android.material.button.MaterialButton(
+                ctx,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = "حذف"
+                setOnClickListener {
+                    com.example.core.parser.SmsSampleRuleStore(ctx).delete(rule.id)
+                    renderSmsSampleRules()
+                }
+            }
+            row.addView(info)
+            row.addView(btnDelete)
+            binding.containerSmsSamples.addView(row)
+        }
     }
 
     private fun performImport(uri: android.net.Uri) {
