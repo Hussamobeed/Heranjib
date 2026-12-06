@@ -34,7 +34,7 @@ sealed class UpdateCheckResult {
 object GitHubUpdateManager {
 
     private const val RELEASES_API_URL =
-        "https://api.github.com/repos/Hussamobeed/Heranjib/releases/latest"
+        "https://api.github.com/repos/Hussamobeed/Heranjib/releases"
     private const val PREFS_NAME = "github_update_prefs"
     private const val KEY_LAST_AUTO_CHECK = "last_auto_check_ms"
     private const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
@@ -55,21 +55,22 @@ object GitHubUpdateManager {
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
             val jsonText = fetchJson(RELEASES_API_URL)
-            val json = JSONObject(jsonText)
-            val tagName = json.optString("tag_name", "").trim()
-            if (tagName.isEmpty()) {
-                return@withContext UpdateCheckResult.Error("لم يتم العثور على رقم إصدار في GitHub")
-            }
-
-            val remoteVersion = normalizeVersion(tagName)
+            val releases = org.json.JSONArray(jsonText)
             val currentVersion = normalizeVersion(BuildConfig.VERSION_NAME)
+            var bestRelease: GitHubReleaseInfo? = null
 
-            val assets = json.optJSONArray("assets")
-            var apkUrl: String? = null
-            var apkSize = 0L
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
+            for (i in 0 until releases.length()) {
+                val json = releases.optJSONObject(i) ?: continue
+                if (json.optBoolean("draft") || json.optBoolean("prerelease")) continue
+
+                val tagName = json.optString("tag_name", "").trim()
+                if (tagName.isEmpty()) continue
+
+                val assets = json.optJSONArray("assets") ?: continue
+                var apkUrl: String? = null
+                var apkSize = 0L
+                for (j in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(j) ?: continue
                     val name = asset.optString("name", "")
                     if (name.endsWith(".apk", ignoreCase = true)) {
                         apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
@@ -77,20 +78,24 @@ object GitHubUpdateManager {
                         break
                     }
                 }
+                if (apkUrl == null) continue
+
+                val candidate = GitHubReleaseInfo(
+                    tagName = tagName,
+                    versionName = normalizeVersion(tagName),
+                    releaseName = json.optString("name", tagName).ifBlank { tagName },
+                    releaseNotes = json.optString("body", "").trim(),
+                    htmlUrl = json.optString("html_url", "https://github.com/Hussamobeed/Heranjib/releases"),
+                    apkDownloadUrl = apkUrl,
+                    apkSizeBytes = apkSize
+                )
+                if (bestRelease == null || isNewerVersion(candidate.versionName, bestRelease.versionName)) {
+                    bestRelease = candidate
+                }
             }
 
-            val release = GitHubReleaseInfo(
-                tagName = tagName,
-                versionName = remoteVersion,
-                releaseName = json.optString("name", tagName).ifBlank { tagName },
-                releaseNotes = json.optString("body", "").trim(),
-                htmlUrl = json.optString("html_url", "https://github.com/Hussamobeed/Heranjib/releases"),
-                apkDownloadUrl = apkUrl,
-                apkSizeBytes = apkSize
-            )
-
-            if (isNewerVersion(remoteVersion, currentVersion)) {
-                UpdateCheckResult.UpdateAvailable(release)
+            if (bestRelease != null && isNewerVersion(bestRelease.versionName, currentVersion)) {
+                UpdateCheckResult.UpdateAvailable(bestRelease)
             } else {
                 UpdateCheckResult.UpToDate(currentVersion)
             }

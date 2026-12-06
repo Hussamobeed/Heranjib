@@ -3,6 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ "main", "master" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
@@ -11,6 +12,8 @@ jobs:
   build:
     name: Build Signed APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Code
@@ -42,18 +45,37 @@ jobs:
       - name: Verify migration and stock rules
         run: gradle testDebugUnitTest --stacktrace
 
+      - name: Read version from tag
+        id: version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          IFS='.' read -r major minor patch <<< "$tag"
+          major=${major:-0}
+          minor=${minor:-0}
+          patch=${patch:-0}
+          code=$((major * 10000 + minor * 100 + patch))
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
       - name: Build Signed Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          extra_args=""
+          if [ -n "${{ steps.version.outputs.name }}" ]; then
+            extra_args="-PappVersionName=${{ steps.version.outputs.name }} -PappVersionCode=${{ steps.version.outputs.code }}"
+          fi
           if [ -f gradlew ]; then
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$PWD/app/keystore/heranjib.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+              $extra_args \
               --stacktrace
           else
             gradle assembleRelease \
@@ -61,6 +83,7 @@ jobs:
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+              $extra_args \
               --stacktrace
           fi
 
@@ -81,3 +104,12 @@ jobs:
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/signing-report.txt
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Heranjib ${{ steps.version.outputs.name }}
+          body: Signed Heranjib APK release.
+          files: app/build/outputs/apk/release/app-release.apk
+          token: ${{ github.token }}
