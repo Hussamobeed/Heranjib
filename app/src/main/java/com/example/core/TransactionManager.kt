@@ -120,7 +120,7 @@ class TransactionManager(
                 log("INFO", "تم العثور على قسيمة (${voucher.voucherNumber}). جاري الإرسال...")
 
                 // 5. Send SMS
-                val smsText = voucherMessage(voucher)
+                val smsText = voucherMessage(voucher, category.name)
                 val smsSender = SmsSender(context)
                 val isSent = smsSender.sendSms(parsedResult.phoneNumber!!, smsText)
 
@@ -291,8 +291,8 @@ class TransactionManager(
         }
     }
 
-    private fun voucherMessage(voucher: Voucher): String = buildString {
-        append("رقم كرت شبكة هران نت هو: ${voucher.voucherNumber}")
+    private fun voucherMessage(voucher: Voucher, categoryName: String): String = buildString {
+        append("رقم كرت شبكة هران نت ابو ${categoryName}ريال هو: ${voucher.voucherNumber}")
         if (voucher.password.isNotEmpty() && voucher.password != voucher.voucherNumber) append("\nكلمة المرور: ${voucher.password}")
     }
 
@@ -360,7 +360,7 @@ class TransactionManager(
         kotlinx.coroutines.delay(5000)
 
         // Custom Arabic text with highly polished customer relationship tone
-        val giftSmsText = "شكراً لولائك. هذه هدية من شبكة هران نت.\n" + voucherMessage(reservedGift)
+        val giftSmsText = "شكراً لولائك. هذه هدية من شبكة هران نت.\n" + voucherMessage(reservedGift, category.name)
         
         val smsSender = SmsSender(context)
         val isSent = smsSender.sendSms(phone, giftSmsText)
