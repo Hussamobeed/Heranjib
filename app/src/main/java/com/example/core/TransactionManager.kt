@@ -292,7 +292,7 @@ class TransactionManager(
     }
 
     private fun voucherMessage(voucher: Voucher, categoryName: String): String = buildString {
-        append("رقم كرت شبكة هران نت ابو ${categoryName}ريال هو: ${voucher.voucherNumber}")
+        append("رقم كرت شبكة هران نت ابو ${categoryName}ريال هو:\n${voucher.voucherNumber}")
         if (voucher.password.isNotEmpty() && voucher.password != voucher.voucherNumber) append("\nكلمة المرور: ${voucher.password}")
     }
 
