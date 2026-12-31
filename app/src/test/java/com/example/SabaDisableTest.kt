@@ -55,6 +55,40 @@ class SabaDisableTest {
         } finally { db.close() }
     }
 
+    @Test fun manualBatchDisableAvailableOnlyAndReenableBeforeSyncOnly() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val dao = db.appDao()
+            val category = dao.insertCategory(VoucherCategory(name = "100", createdDate = 1))
+            fun voucher(number: String, status: Int, synced: Int = status) = Voucher(
+                categoryId = category, voucherNumber = number, status = status,
+                batchId = batchId, syncedStatus = synced)
+            val ids = dao.insertVouchers(listOf(
+                voucher("a1", 0), voucher("a2", 0), voucher("sold", 1),
+                voucher("review", 2), voucher("reserved", 3),
+                Voucher(categoryId = category, voucherNumber = "other", status = 0, syncedStatus = 0)
+            ))
+            // Whole-batch manual disable touches available of this batch only.
+            assertEquals(2, dao.disableAvailableInBatch(batchId))
+            assertEquals(4, dao.findVoucherByUsername("a1")!!.status)
+            assertEquals(4, dao.findVoucherByUsername("a2")!!.status)
+            assertEquals(1, dao.findVoucherByUsername("sold")!!.status)
+            assertEquals(2, dao.findVoucherByUsername("review")!!.status)
+            assertEquals(3, dao.findVoucherByUsername("reserved")!!.status)
+            assertEquals(0, dao.findVoucherByUsername("other")!!.status)
+            // Both disables queue for upload so the SABA mirror matches.
+            assertEquals(listOf("a1", "a2"), dao.getVouchersForSync(500).map { it.voucherNumber })
+            // Undo works before sync (syncedStatus still 0)...
+            assertEquals(1, dao.reenableVoucher(ids[0]))
+            assertEquals(0, dao.findVoucherByUsername("a1")!!.status)
+            // ...but not after the disable was uploaded (syncedStatus = 4).
+            dao.ackVoucher(ids[1], 4)
+            assertEquals(0, dao.reenableVoucher(ids[1]))
+            assertEquals(4, dao.findVoucherByUsername("a2")!!.status)
+            assertEquals(5, dao.getVouchersByBatchId(batchId).size)
+        } finally { db.close() }
+    }
+
     @Test fun statusNamesMatchServerProtocol() {
         assertEquals("available", SabaSyncProtocol.statusName(0))
         assertEquals("sent", SabaSyncProtocol.statusName(1))

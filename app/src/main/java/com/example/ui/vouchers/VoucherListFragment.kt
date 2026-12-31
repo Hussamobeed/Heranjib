@@ -141,6 +141,16 @@ class VoucherListFragment : Fragment() {
         if (!linked) popup.menu.add(0, 3, 0, "حذف القسيمة")
         popup.menu.add(0, 4, 0, "نسخ")
         popup.menu.add(0, 5, 0, "إرسال إلى")
+        // Manual disable inside the app (same feature as from SABA).
+        if (voucher.status == 0) {
+            popup.menu.add(0, 6, 0, "تعطيل هذا الكرت")
+            if (voucher.batchId != null) {
+                popup.menu.add(0, 7, 0, "تعطيل كروت دفعته غير المباعة")
+            }
+        }
+        if (voucher.status == 4 && voucher.syncedStatus != 4) {
+            popup.menu.add(0, 8, 0, "إلغاء التعطيل (قبل المزامنة)")
+        }
 
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -168,6 +178,23 @@ class VoucherListFragment : Fragment() {
                         putExtra(Intent.EXTRA_TEXT, voucherShareText(voucher))
                     }
                     startActivity(Intent.createChooser(intent, "إرسال القسيمة إلى"))
+                    true
+                }
+                6 -> {
+                    showDisableVoucherConfirmation(voucher)
+                    true
+                }
+                7 -> {
+                    voucher.batchId?.let { showDisableBatchConfirmation(it) }
+                    true
+                }
+                8 -> {
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val changed = withContext(Dispatchers.IO) { viewModel.reenableVoucher(voucher) }
+                        Toast.makeText(requireContext(),
+                            if (changed == 1) "أُلغي تعطيل الكرت" else "وصل التعطيل إلى SABA، لا يمكن إلغاؤه",
+                            Toast.LENGTH_LONG).show()
+                    }
                     true
                 }
                 else -> false
@@ -206,6 +233,47 @@ class VoucherListFragment : Fragment() {
             }
             .setNegativeButton("إلغاء", null)
             .show()
+    }
+
+    private fun showDisableVoucherConfirmation(voucher: Voucher) {
+        AlertDialog.Builder(requireContext())
+            .setTitle("تعطيل الكرت")
+            .setMessage("سيُعطَّل الكرت ${voucher.voucherNumber} ولن يُباع من التطبيق، وستصل حالته إلى SABA في المزامنة التالية. يمكن إلغاء التعطيل قبل المزامنة فقط.")
+            .setPositiveButton("تعطيل") { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val changed = withContext(Dispatchers.IO) { viewModel.disableVoucher(voucher) }
+                    Toast.makeText(requireContext(),
+                        if (changed == 1) "عُطِّل الكرت" else "لم يُعطَّل: لم يعد متاحاً",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun showDisableBatchConfirmation(batchId: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val counts = withContext(Dispatchers.IO) { viewModel.batchCounts(batchId) }
+            if (_binding == null) return@launch
+            val message = buildString {
+                append("سيُعطَّل ${counts.available} كرتاً متاحاً من هذه الدفعة ولن تُباع من التطبيق.")
+                append("\nالمباع ${counts.sent} لن يُمس.")
+                if (counts.reviewOrReserved > 0) append("\n${counts.reviewOrReserved} محجوز/قيد المراجعة سيُتخطى.")
+                if (counts.alreadyDisabled > 0) append("\n${counts.alreadyDisabled} معطّل من قبل.")
+                append("\nستصل الحالة إلى SABA في المزامنة التالية، ويمكن إلغاء تعطيل كرت قبل المزامنة فقط.")
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle("تعطيل كروت الدفعة غير المباعة")
+                .setMessage(message)
+                .setPositiveButton("تعطيل") { _, _ ->
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val changed = withContext(Dispatchers.IO) { viewModel.disableBatch(batchId) }
+                        Toast.makeText(requireContext(), "عُطِّل $changed كرتاً", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("إلغاء", null)
+                .show()
+        }
     }
 
     private fun showDeleteConfirmation(voucher: Voucher) {

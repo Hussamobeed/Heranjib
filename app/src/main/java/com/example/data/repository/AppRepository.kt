@@ -52,6 +52,10 @@ class AppRepository(
     fun searchVouchers(categoryId: Long, query: String): Flow<List<com.example.data.local.entity.Voucher>> = appDao.searchVouchers(categoryId, query)
     fun getVouchersByStatus(categoryId: Long, status: Int): Flow<List<com.example.data.local.entity.Voucher>> = appDao.getVouchersByStatus(categoryId, status)
     suspend fun getVouchersListByCategory(categoryId: Long): List<com.example.data.local.entity.Voucher> = appDao.getVouchersListByCategory(categoryId)
+    suspend fun disableVoucher(id: Long): Int = appDao.disableVoucher(id)
+    suspend fun disableAvailableInBatch(batchId: String): Int = appDao.disableAvailableInBatch(batchId)
+    suspend fun getVouchersByBatchId(batchId: String) = appDao.getVouchersByBatchId(batchId)
+    suspend fun reenableVoucher(id: Long): Int = appDao.reenableVoucher(id)
 
     suspend fun getSuccessfulPurchasesCount(phone: String): Int = appDao.getSuccessfulPurchasesCount(phone)
     suspend fun getCategoriesBoughtByUser(phone: String): List<String> = appDao.getCategoriesBoughtByUser(phone)

@@ -30,6 +30,17 @@ interface AppDao {
     // update then affects 0 rows) or finds the voucher already disabled.
     @Query("UPDATE vouchers SET status = 4 WHERE id = :id AND status = 0")
     suspend fun disableVoucher(id: Long): Int
+    // Manual in-app disable: same available-only rule, whole batch at once.
+    // Sold (1), review (2) and reserved (3) vouchers are never touched.
+    @Query("UPDATE vouchers SET status = 4 WHERE batchId = :batchId AND status = 0")
+    suspend fun disableAvailableInBatch(batchId: String): Int
+    @Query("SELECT * FROM vouchers WHERE batchId = :batchId ORDER BY status ASC, importedAt ASC")
+    suspend fun getVouchersByBatchId(batchId: String): List<Voucher>
+    // Undo a manual disable only before it reached SABA (syncedStatus != 4):
+    // once uploaded the server treats disabled as monotonic and may already
+    // have issued a replacement, so re-enabling then would double-sell.
+    @Query("UPDATE vouchers SET status = 0 WHERE id = :id AND status = 4 AND syncedStatus != 4")
+    suspend fun reenableVoucher(id: Long): Int
     @Query("SELECT * FROM transactions WHERE sabaSynced = 0 ORDER BY id LIMIT :limit")
     suspend fun getTransactionsForSync(limit: Int): List<com.example.data.local.entity.Transaction>
     @Query("UPDATE transactions SET sabaSynced = 1 WHERE id = :id")
