@@ -11,8 +11,11 @@ android {
     applicationId = "com.example"
     minSdk = 29
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 6
-    versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "3.3"
+    // Defaults match the v3.5.0 tag (code = major*10000 + minor*100 + patch,
+    // as in the release workflow). SABA only sends batch-disable commands to
+    // app >= 3.5.0, so a local build must report 3.5.0 too.
+    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 30500
+    versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "3.5.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

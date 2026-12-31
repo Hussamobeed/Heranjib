@@ -78,9 +78,9 @@ class CsvExportManager(private val context: Context, private val database: AppDa
 
             // 2. Export Vouchers
             val vouchersFile = File(cacheDir, "Vouchers.csv")
-            vouchersFile.writeText("id,categoryId,voucherNumber,status,customerPhone,sentDate,sentTime,importedAt,remoteId,password,profile\n")
+            vouchersFile.writeText("id,categoryId,voucherNumber,status,customerPhone,sentDate,sentTime,importedAt,remoteId,password,profile,batchId\n")
             dao.getAllVouchersForBackup().forEach { v ->
-                vouchersFile.appendText("${v.id},${v.categoryId},${escapeCsvField(v.voucherNumber)},${v.status},${escapeCsvField(v.customerPhone)},${escapeCsvField(v.sentDate)},${escapeCsvField(v.sentTime)},${v.importedAt},${escapeCsvField(v.remoteId)},${escapeCsvField(v.password)},${escapeCsvField(v.profile)}\n")
+                vouchersFile.appendText("${v.id},${v.categoryId},${escapeCsvField(v.voucherNumber)},${v.status},${escapeCsvField(v.customerPhone)},${escapeCsvField(v.sentDate)},${escapeCsvField(v.sentTime)},${v.importedAt},${escapeCsvField(v.remoteId)},${escapeCsvField(v.password)},${escapeCsvField(v.profile)},${escapeCsvField(v.batchId)}\n")
             }
 
             // 3. Export Transactions
@@ -204,12 +204,14 @@ class CsvExportManager(private val context: Context, private val database: AppDa
             require(categoryIds.size==categories.size && categories.all{it.id>0 && it.name.isNotBlank()}) { "فئات المخزون غير صالحة" }
             val vouchers=table("Vouchers.csv").map{r->
                 val state=r.required("status").toInt()
-                require(state in 0..3 && r.long("categoryId") in categoryIds && r.required("voucherNumber").isNotBlank()) { "بيانات الكروت غير صالحة" }
+                require(state in 0..4 && r.long("categoryId") in categoryIds && r.required("voucherNumber").isNotBlank()) { "بيانات الكروت غير صالحة" }
                 val remote=r["remoteId"]?.takeIf{it.isNotEmpty()}
                 if(remote!=null)java.util.UUID.fromString(remote)
+                val batch=r["batchId"]?.takeIf{it.isNotEmpty()}
+                if(batch!=null)java.util.UUID.fromString(batch)
                 Voucher(id=r.long("id"),categoryId=r.long("categoryId"),voucherNumber=r.required("voucherNumber"),status=if(state==3)2 else state,
                     customerPhone=r["customerPhone"]?.takeIf{it.isNotEmpty()},sentDate=r["sentDate"]?.takeIf{it.isNotEmpty()},sentTime=r["sentTime"]?.takeIf{it.isNotEmpty()},
-                    importedAt=r.long("importedAt"),remoteId=remote,password=r["password"]?:"",profile=r["profile"]?:"",syncedStatus=-1)
+                    importedAt=r.long("importedAt"),remoteId=remote,password=r["password"]?:"",profile=r["profile"]?:"",syncedStatus=-1,batchId=batch)
             }
             require(vouchers.map{it.id}.distinct().size==vouchers.size && vouchers.all{it.id>0}) { "معرفات الكروت مكررة" }
             val transactions=table("Transactions.csv").map{r->
@@ -253,10 +255,11 @@ class CsvExportManager(private val context: Context, private val database: AppDa
                         for(v in vouchers) {
                             val present=dao.findVoucherByUsername(v.voucherNumber)
                             if(present==null) {
-                                check(dao.insertVouchers(listOf(v.copy(id=0,categoryId=mapping.getValue(v.categoryId),status=if(linked && v.status!=1)2 else v.status,remoteId=if(linked)null else v.remoteId))).single()!=-1L)
+                                check(dao.insertVouchers(listOf(v.copy(id=0,categoryId=mapping.getValue(v.categoryId),status=if(linked && v.status !in listOf(1,4))2 else v.status,remoteId=if(linked)null else v.remoteId))).single()!=-1L)
                             } else {
-                                val state=if(present.status==1||v.status==1)1 else if(present.status in listOf(2,3)||v.status in listOf(2,3))2 else 0
-                                dao.updateVoucher(present.copy(status=state,password=present.password.ifEmpty{v.password},profile=present.profile.ifEmpty{v.profile},syncedStatus=-1))
+                                // Disabled (4) is never restored back to available.
+                                val state=if(present.status==1||v.status==1)1 else if(present.status in listOf(2,3)||v.status in listOf(2,3))2 else if(present.status==4||v.status==4)4 else 0
+                                dao.updateVoucher(present.copy(status=state,password=present.password.ifEmpty{v.password},profile=present.profile.ifEmpty{v.profile},batchId=present.batchId?:v.batchId,syncedStatus=-1))
                             }
                         }
                         fun key(t:Transaction)=listOf(t.customerPhone,t.amount.toString(),t.voucherNumber,t.categoryName,t.smsStatus,t.transactionDate,t.transactionTime,t.originalSms)

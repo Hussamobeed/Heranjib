@@ -88,7 +88,7 @@ class VoucherListFragment : Fragment() {
         binding.recyclerVouchers.adapter = adapter
 
         // Filter Spinner setup
-        val filterOptions = arrayOf("الكل", "متاح", "مرسل")
+        val filterOptions = arrayOf("الكل", "متاح", "مرسل", "معطّل")
         val spinnerAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, filterOptions)
         binding.spinnerFilter.adapter = spinnerAdapter
         binding.spinnerFilter.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -97,6 +97,7 @@ class VoucherListFragment : Fragment() {
                     0 -> viewModel.filterVouchers(-1)
                     1 -> viewModel.filterVouchers(0)
                     2 -> viewModel.filterVouchers(1)
+                    3 -> viewModel.filterVouchers(4)
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -132,7 +133,7 @@ class VoucherListFragment : Fragment() {
     private fun showVoucherMenu(voucher: Voucher, anchorView: View) {
         val popup = PopupMenu(requireContext(), anchorView)
         val linked = com.example.integration.SabaLink(requireContext()).configured
-        if (voucher.status != 1) {
+        if (voucher.status != 1 && voucher.status != 4) {
             popup.menu.add(0, 1, 0, "تحديد كمرسل")
         } else if (!linked) {
             popup.menu.add(0, 2, 0, "إلغاء الإرسال (تحديد كمتاح)")

@@ -23,7 +23,7 @@ import com.example.data.local.dao.AppDao
         AppLog::class,
         DailyStatistic::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -53,6 +53,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 3.5.0: remember which SABA batch each voucher came from so the
+        // inventory snapshot can group counts by batch. Disabled vouchers
+        // reuse the existing status column (4), so no status migration.
+        val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vouchers ADD COLUMN batchId TEXT")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -60,7 +69,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hotspot_voucher_db"
                 )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
                 INSTANCE = instance
                 instance

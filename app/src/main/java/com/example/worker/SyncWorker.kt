@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import com.example.integration.SabaLink
+import com.example.integration.SabaSyncProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,25 +48,68 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                 logsEnabled=poll.optBoolean("logsEnabled")
                 val commands=poll.getJSONArray("commands")
                 for(i in 0 until commands.length()) {
-                    val command=commands.getJSONObject(i);val users=command.getJSONArray("users")
-                    db.withTransaction {
-                        val name=command.getString("category")
-                        require(name.toIntOrNull()==command.getInt("price")) { "فئة الدفعة غير صالحة" }
-                        var category=dao.getCategoryByName(name)
-                        if(category==null){val categoryId=dao.insertCategory(VoucherCategory(name=name,createdDate=System.currentTimeMillis()));category=dao.getCategoryByName(name)?:throw IllegalStateException("تعذر إنشاء الفئة $categoryId")}
-                        for(j in 0 until users.length()) {
-                            val user=users.getJSONObject(j); val remoteId=user.getString("id"); val username=user.getString("username")
-                            val previous=dao.findVoucherByUsername(username)
-                            if(previous!=null) {
-                                require(previous.remoteId==remoteId) { "الكرت $username موجود مسبقاً. لم نؤكد استلام الدفعة" }
-                            } else {
-                                val result=dao.insertVouchers(listOf(Voucher(categoryId=category!!.id,voucherNumber=username,remoteId=remoteId,
-                                    password=user.optString("password"),profile=user.optString("profile"),syncedStatus=-1)))
-                                check(result.single()!=-1L) { "تعذر حفظ كرت من الدفعة" }
+                    val command=commands.getJSONObject(i)
+                    when(val kind=command.optString("kind","assign").ifBlank{"assign"}) {
+                        "assign" -> {
+                            val users=command.getJSONArray("users")
+                            db.withTransaction {
+                                val name=command.getString("category")
+                                require(name.toIntOrNull()==command.getInt("price")) { "فئة الدفعة غير صالحة" }
+                                var category=dao.getCategoryByName(name)
+                                if(category==null){val categoryId=dao.insertCategory(VoucherCategory(name=name,createdDate=System.currentTimeMillis()));category=dao.getCategoryByName(name)?:throw IllegalStateException("تعذر إنشاء الفئة $categoryId")}
+                                for(j in 0 until users.length()) {
+                                    val user=users.getJSONObject(j); val remoteId=user.getString("id"); val username=user.getString("username")
+                                    val batchId=user.optString("batchId").ifBlank{command.optString("batchId")}.takeIf{SabaSyncProtocol.isUuid(it)}
+                                    val previous=dao.findVoucherByUsername(username)
+                                    if(previous!=null) {
+                                        // Replay never resets status; only adopt the
+                                        // remote/batch identity for legacy local stock.
+                                        require(previous.remoteId==null||previous.remoteId==remoteId) { "الكرت $username موجود مسبقاً. لم نؤكد استلام الدفعة" }
+                                        if(previous.remoteId==null||(batchId!=null&&previous.batchId!=batchId))
+                                            dao.updateVoucher(previous.copy(remoteId=remoteId,batchId=batchId?:previous.batchId,
+                                                password=previous.password.ifEmpty{user.optString("password")},
+                                                profile=previous.profile.ifEmpty{user.optString("profile")},syncedStatus=-1))
+                                    } else {
+                                        val result=dao.insertVouchers(listOf(Voucher(categoryId=category!!.id,voucherNumber=username,remoteId=remoteId,
+                                            password=user.optString("password"),profile=user.optString("profile"),syncedStatus=-1,batchId=batchId)))
+                                        check(result.single()!=-1L) { "تعذر حفظ كرت من الدفعة" }
+                                    }
+                                }
                             }
+                            check(link.request("sync",empty().put("ack",command.getString("id"))).optBoolean("accepted")) { "لم يؤكد الخادم الاستلام" }
                         }
+                        "disable" -> {
+                            // Batch replacement: disable only vouchers that are
+                            // still available locally. Sold stays sold; reserved
+                            // or under-review vouchers are skipped and reported.
+                            val targets=command.optJSONArray("vouchers")
+                                ?:command.optJSONObject("payload")?.optJSONArray("vouchers")?:JSONArray()
+                            val disabled=linkedSetOf<String>();val skipped=linkedSetOf<String>()
+                            // Lock order is sync (held) then sales, as in LedgerGate.
+                            com.example.core.LedgerGate.sales.withLock {
+                                db.withTransaction {
+                                    for(j in 0 until targets.length()) {
+                                        val target=targets.getJSONObject(j)
+                                        val remoteId=target.optString("id");val username=target.optString("username")
+                                        if(!SabaSyncProtocol.isUuid(remoteId)||username.isBlank())continue
+                                        val local=dao.findVoucherByRemoteId(remoteId)
+                                            ?:dao.findVoucherByUsername(username)?.takeIf{it.remoteId==null}
+                                        when {
+                                            local==null||local.voucherNumber!=username -> skipped.add(remoteId)
+                                            local.status==SabaSyncProtocol.STATUS_DISABLED -> disabled.add(remoteId)
+                                            dao.disableVoucher(local.id)==1 -> disabled.add(remoteId)
+                                            else -> skipped.add(remoteId)
+                                        }
+                                    }
+                                }
+                            }
+                            val ack=SabaSyncProtocol.disableAck(command.getString("id"),disabled,skipped)
+                            check(link.request("sync",empty().put("ack",ack)).optBoolean("accepted")) { "لم يؤكد الخادم التعطيل" }
+                        }
+                        // Unknown future command kinds stay pending on the server
+                        // instead of stalling every other sync step.
+                        else -> dao.insertLog(AppLog(type="WARNING",message="أمر SABA غير معروف ($kind) تُرك بانتظار تحديث التطبيق"))
                     }
-                    check(link.request("sync",empty().put("ack",command.getString("id"))).optBoolean("accepted")) { "لم يؤكد الخادم الاستلام" }
                 }
                 // Upgrade stock in-place. Sent flags are never reset by a download or migration.
                 val legacy=dao.getAllVouchersForBackup().filter{it.remoteId==null}
@@ -78,8 +122,10 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                             if(found!=null) {
                                 require(dao.getAllCategoriesList().firstOrNull{it.id==v.categoryId}?.name==found.getString("category")) { "فئة الكرت ${v.voucherNumber} تختلف عن سجل SABA" }
                                 val current=dao.findVoucherByUsername(v.voucherNumber)?:continue
-                                val state=when(found.getString("status")){"sent"->1;"unknown","reserved"->2;else->current.status}
-                                val merged=if(current.status==1)1 else if(current.status in listOf(2,3))2 else state
+                                val state=when(found.getString("status")){"sent"->1;"unknown","reserved"->2;"disabled"->4;else->current.status}
+                                // Sent wins; a local reservation/review is never
+                                // overridden; disabled is monotonic after that.
+                                val merged=if(current.status==1||state==1)1 else if(current.status in listOf(2,3))2 else if(current.status==4||state==4)4 else state
                                 dao.updateVoucher(current.copy(remoteId=found.getString("id"),status=merged,syncedStatus=-1))
                             } else dao.setRemoteId(v.id,id("voucher",v.id))
                         }
@@ -93,7 +139,7 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                         val category=categories[v.categoryId]?.name ?: throw IllegalStateException("فئة الكرت غير موجودة")
                         val price=category.toIntOrNull() ?: throw IllegalStateException("فئة $category يجب أن تكون مبلغاً رقمياً")
                         payload.put(JSONObject().put("id",v.remoteId).put("username",v.voucherNumber).put("category",category).put("price",price)
-                            .put("status",when(v.status){0->"available";1->"sent";3->"reserved";else->"unknown"}))
+                            .put("status",SabaSyncProtocol.statusName(v.status)))
                     }
                     check(link.request("sync",empty().put("vouchers",payload)).optBoolean("accepted")) { "لم يؤكد الخادم المخزون" }
                     for(v in vouchers)dao.ackVoucher(v.id,v.status)
@@ -123,7 +169,14 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                         logs.forEach{dao.ackSabaLog(it.id)}
                     }
                 }
-                check(link.request("sync",empty().put("inventoryReady",true)).optBoolean("accepted"))
+                // Final sync carries a fresh full-inventory snapshot grouped by
+                // category/batch/status so SABA can verify stock before a
+                // batch replacement and show per-batch counts.
+                val snapshot=SabaSyncProtocol.inventorySnapshot(
+                    dao.getAllVouchersForBackup(),
+                    dao.getAllCategoriesList().associate{it.id to it.name},
+                    Instant.now().toString())
+                check(link.request("sync",empty().put("inventoryReady",true).put("inventorySnapshot",snapshot)).optBoolean("accepted"))
                 dao.getSettingsSync()?.let{dao.updateSettings(it.copy(lastSyncTime=Instant.now().toString()))}
                 Result.success()
             } catch(e:Exception) {

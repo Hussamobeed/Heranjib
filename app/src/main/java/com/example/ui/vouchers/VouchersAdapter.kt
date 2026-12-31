@@ -44,8 +44,8 @@ class VouchersAdapter(
 
         fun bind(voucher: Voucher) {
             tvVoucherNumber.text = voucher.voucherNumber
-            if (voucher.status == 0) {
-                tvStatus.text = "متاح"
+            if (voucher.status == 0 || voucher.status == 4) {
+                tvStatus.text = if (voucher.status == 0) "متاح" else "معطّل (استُبدلت دفعته)"
                 tvStatus.setTextColor(itemView.context.getColor(android.R.color.darker_gray))
                 llSentInfo.visibility = View.GONE
             } else {

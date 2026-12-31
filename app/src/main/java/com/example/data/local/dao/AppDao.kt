@@ -22,6 +22,14 @@ interface AppDao {
     suspend fun setRemoteId(id: Long, remoteId: String)
     @Query("SELECT * FROM vouchers WHERE voucherNumber = :username LIMIT 1")
     suspend fun findVoucherByUsername(username: String): Voucher?
+    @Query("SELECT * FROM vouchers WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findVoucherByRemoteId(remoteId: String): Voucher?
+    // SABA batch replacement: only a still-available voucher may be disabled.
+    // Sent (1), review (2) and reserved (3) vouchers are left untouched, so a
+    // sale racing the disable command either wins the reservation first (this
+    // update then affects 0 rows) or finds the voucher already disabled.
+    @Query("UPDATE vouchers SET status = 4 WHERE id = :id AND status = 0")
+    suspend fun disableVoucher(id: Long): Int
     @Query("SELECT * FROM transactions WHERE sabaSynced = 0 ORDER BY id LIMIT :limit")
     suspend fun getTransactionsForSync(limit: Int): List<com.example.data.local.entity.Transaction>
     @Query("UPDATE transactions SET sabaSynced = 1 WHERE id = :id")

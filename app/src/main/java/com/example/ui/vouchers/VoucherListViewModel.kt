@@ -105,7 +105,7 @@ class VoucherListViewModel(application: Application) : AndroidViewModel(applicat
 
     fun updateVoucherStatus(voucher: Voucher, newStatus: Int, phone: String? = null, date: String? = null, time: String? = null) {
         viewModelScope.launch {
-            if (com.example.integration.SabaLink(getApplication()).configured && newStatus == 0) return@launch
+            if (com.example.integration.SabaLink(getApplication()).configured && (newStatus == 0 || voucher.status == 4)) return@launch
             repository.updateVoucher(
                 voucher.copy(
                     status = newStatus,

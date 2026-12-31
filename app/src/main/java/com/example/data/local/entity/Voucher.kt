@@ -14,7 +14,9 @@ data class Voucher(
     val id: Long = 0,
     val categoryId: Long,
     val voucherNumber: String,
-    val status: Int = 0, // 0 = Available, 1 = Sent
+    // 0 = Available, 1 = Sent, 2 = Review/unknown, 3 = Reserved (sending),
+    // 4 = Disabled by SABA batch replacement; never sold again.
+    val status: Int = 0,
     val customerPhone: String? = null,
     val sentDate: String? = null,
     val sentTime: String? = null,
@@ -22,6 +24,8 @@ data class Voucher(
     @ColumnInfo(defaultValue = "''") val password: String = "",
     @ColumnInfo(defaultValue = "''") val profile: String = "",
     @ColumnInfo(defaultValue = "-1") val syncedStatus: Int = -1,
+    // SABA batch (um_batches id) this voucher was assigned from; null for
+    // legacy stock that predates batch assignment.
+    val batchId: String? = null,
     val importedAt: Long = System.currentTimeMillis()
 )
-
