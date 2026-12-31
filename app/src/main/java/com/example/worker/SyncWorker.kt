@@ -6,6 +6,7 @@ import androidx.work.*
 import com.example.BuildConfig
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
+import com.example.integration.ReenableRequestStore
 import com.example.integration.SabaLink
 import com.example.integration.SabaSyncProtocol
 import kotlinx.coroutines.Dispatchers
@@ -41,10 +42,34 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
             }
             fun empty()=JSONObject().put("vouchers",JSONArray()).put("transactions",JSONArray()).put("logs",JSONArray()).put("sampleRules",sampleRulesJson).put("appVersion",BuildConfig.VERSION_NAME)
             var logsEnabled=false
+            val reenableStore=ReenableRequestStore(context)
+            // Server answers to in-app re-enable requests: a result ends the
+            // pending state for its batch and its Arabic reason is stored for
+            // the UI. No result (older server, request not processed yet)
+            // leaves the request pending for the next sync.
+            suspend fun handleReenableResults(response:JSONObject) {
+                for(result in SabaSyncProtocol.parseReenableResults(response)) {
+                    reenableStore.recordResult(result)
+                    dao.insertLog(AppLog(type=if(result.accepted)"INFO" else "WARNING",
+                        message=("طلب إعادة تفعيل دفعة: "+(if(result.accepted)"قُبل" else "رُفض")+
+                            if(result.reason.isBlank())"" else " — ${result.reason}").take(2000)))
+                }
+            }
             try {
-                check(link.request("sync",empty()).optBoolean("accepted"))
+                // Queued in-app re-enable requests ride the first sync; the
+                // phone never re-enables a synced disable by itself. If SABA
+                // accepts, its enable command arrives in the poll below and
+                // is applied in this same run.
+                val firstSync=empty()
+                val pendingReenable=reenableStore.pending()
+                if(pendingReenable.isNotEmpty())
+                    firstSync.put("reenableRequests",JSONArray(pendingReenable.sorted()))
+                val firstResult=link.request("sync",firstSync)
+                check(firstResult.optBoolean("accepted"))
+                handleReenableResults(firstResult)
                 // Server requests remain pending until every credential is committed locally.
                 val poll=link.request("poll",JSONObject())
+                handleReenableResults(poll)
                 logsEnabled=poll.optBoolean("logsEnabled")
                 val commands=poll.getJSONArray("commands")
                 for(i in 0 until commands.length()) {
@@ -105,6 +130,38 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                             }
                             val ack=SabaSyncProtocol.disableAck(command.getString("id"),disabled,skipped)
                             check(link.request("sync",empty().put("ack",ack)).optBoolean("accepted")) { "لم يؤكد الخادم التعطيل" }
+                        }
+                        "enable" -> {
+                            // Safe re-enable: SABA verified no replacement was
+                            // issued for this batch. Only vouchers still
+                            // disabled locally become available again; sold,
+                            // reserved or under-review vouchers are skipped
+                            // and reported. The available status (syncedStatus
+                            // still 4) and the final snapshot upload later in
+                            // this same sync run.
+                            val targets=command.optJSONArray("vouchers")
+                                ?:command.optJSONObject("payload")?.optJSONArray("vouchers")?:JSONArray()
+                            val enabled=linkedSetOf<String>();val skipped=linkedSetOf<String>()
+                            // Lock order is sync (held) then sales, as in LedgerGate.
+                            com.example.core.LedgerGate.sales.withLock {
+                                db.withTransaction {
+                                    for(j in 0 until targets.length()) {
+                                        val target=targets.getJSONObject(j)
+                                        val remoteId=target.optString("id");val username=target.optString("username")
+                                        if(!SabaSyncProtocol.isUuid(remoteId)||username.isBlank())continue
+                                        val local=dao.findVoucherByRemoteId(remoteId)
+                                            ?:dao.findVoucherByUsername(username)?.takeIf{it.remoteId==null}
+                                        when {
+                                            local==null||local.voucherNumber!=username -> skipped.add(remoteId)
+                                            local.status==SabaSyncProtocol.STATUS_AVAILABLE -> enabled.add(remoteId)
+                                            dao.enableVoucher(local.id)==1 -> enabled.add(remoteId)
+                                            else -> skipped.add(remoteId)
+                                        }
+                                    }
+                                }
+                            }
+                            val ack=SabaSyncProtocol.enableAck(command.getString("id"),enabled,skipped)
+                            check(link.request("sync",empty().put("ack",ack)).optBoolean("accepted")) { "لم يؤكد الخادم إعادة التفعيل" }
                         }
                         // Unknown future command kinds stay pending on the server
                         // instead of stalling every other sync step.

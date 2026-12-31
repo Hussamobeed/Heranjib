@@ -152,6 +152,25 @@ class VoucherListViewModel(application: Application) : AndroidViewModel(applicat
     // Undo only before the disable reached SABA; see AppDao.reenableVoucher.
     suspend fun reenableVoucher(voucher: Voucher): Int = repository.reenableVoucher(voucher.id)
 
+    // After the disable reached SABA there is no immediate local re-enable:
+    // the request queues for the next sync (reenableRequests) and only a
+    // server enable command flips still-disabled vouchers back. Returns
+    // false when a request for this batch is already pending.
+    fun requestReenable(batchId: String): Boolean {
+        val queued = com.example.integration.ReenableRequestStore(getApplication()).queue(batchId)
+        if (queued) nudgeSync()
+        return queued
+    }
+
+    fun pendingReenableBatches(): Set<String> =
+        com.example.integration.ReenableRequestStore(getApplication()).pending()
+
+    fun lastReenableResult(batchId: String?) =
+        com.example.integration.ReenableRequestStore(getApplication()).lastResult(batchId)
+
+    fun takeUnseenReenableResults() =
+        com.example.integration.ReenableRequestStore(getApplication()).takeUnseen()
+
     private fun nudgeSync() {
         if (com.example.integration.SabaLink(getApplication()).configured) {
             com.example.worker.SyncWorker.enqueue(getApplication())

@@ -30,6 +30,7 @@ import com.example.R
 import com.example.data.local.entity.Voucher
 import com.example.databinding.FragmentVoucherListBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
@@ -124,7 +125,32 @@ class VoucherListFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.vouchers.collect { list ->
+                    adapter.pendingReenableBatches = viewModel.pendingReenableBatches()
                     adapter.submitList(list)
+                }
+            }
+        }
+
+        // Server answers to re-enable requests arrive through background
+        // sync; surface the Arabic reason once and refresh the pending
+        // state while this screen is open.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    adapter.pendingReenableBatches = viewModel.pendingReenableBatches()
+                    val results = viewModel.takeUnseenReenableResults()
+                    if (results.isNotEmpty() && _binding != null) {
+                        val message = results.joinToString("\n\n") { result ->
+                            (if (result.accepted) "قُبل طلب إعادة تفعيل الدفعة." else "رُفض طلب إعادة تفعيل الدفعة.") +
+                                if (result.reason.isBlank()) "" else "\n${result.reason}"
+                        }
+                        AlertDialog.Builder(requireContext())
+                            .setTitle("طلب إعادة التفعيل")
+                            .setMessage(message)
+                            .setPositiveButton("موافق", null)
+                            .show()
+                    }
+                    delay(4000)
                 }
             }
         }
@@ -150,6 +176,15 @@ class VoucherListFragment : Fragment() {
         }
         if (voucher.status == 4 && voucher.syncedStatus != 4) {
             popup.menu.add(0, 8, 0, "إلغاء التعطيل (قبل المزامنة)")
+        }
+        // After the disable reached SABA, re-enabling is a request to the
+        // server for the whole batch, never an immediate local change.
+        if (voucher.status == 4 && voucher.syncedStatus == 4 && linked) {
+            if (voucher.batchId != null && voucher.batchId in viewModel.pendingReenableBatches()) {
+                popup.menu.add(0, 9, 0, "طلب إعادة التفعيل قيد الانتظار…").isEnabled = false
+            } else {
+                popup.menu.add(0, 9, 0, "طلب إعادة تفعيل")
+            }
         }
 
         popup.setOnMenuItemClickListener { item ->
@@ -192,8 +227,19 @@ class VoucherListFragment : Fragment() {
                     viewLifecycleOwner.lifecycleScope.launch {
                         val changed = withContext(Dispatchers.IO) { viewModel.reenableVoucher(voucher) }
                         Toast.makeText(requireContext(),
-                            if (changed == 1) "أُلغي تعطيل الكرت" else "وصل التعطيل إلى SABA، لا يمكن إلغاؤه",
+                            if (changed == 1) "أُلغي تعطيل الكرت" else "وصل التعطيل إلى SABA، استخدم طلب إعادة التفعيل",
                             Toast.LENGTH_LONG).show()
+                    }
+                    true
+                }
+                9 -> {
+                    val batchId = voucher.batchId
+                    if (batchId == null) {
+                        Toast.makeText(requireContext(),
+                            "هذا الكرت بلا دفعة SABA، فلا يمكن طلب إعادة تفعيله من التطبيق",
+                            Toast.LENGTH_LONG).show()
+                    } else {
+                        showReenableRequestConfirmation(batchId)
                     }
                     true
                 }
@@ -238,7 +284,7 @@ class VoucherListFragment : Fragment() {
     private fun showDisableVoucherConfirmation(voucher: Voucher) {
         AlertDialog.Builder(requireContext())
             .setTitle("تعطيل الكرت")
-            .setMessage("سيُعطَّل الكرت ${voucher.voucherNumber} ولن يُباع من التطبيق، وستصل حالته إلى SABA في المزامنة التالية. يمكن إلغاء التعطيل قبل المزامنة فقط.")
+            .setMessage("سيُعطَّل الكرت ${voucher.voucherNumber} ولن يُباع من التطبيق، وستصل حالته إلى SABA في المزامنة التالية. يمكن إلغاء التعطيل مباشرة قبل المزامنة، وبعدها بطلب إعادة تفعيل يوافق عليه SABA.")
             .setPositiveButton("تعطيل") { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     val changed = withContext(Dispatchers.IO) { viewModel.disableVoucher(voucher) }
@@ -260,7 +306,7 @@ class VoucherListFragment : Fragment() {
                 append("\nالمباع ${counts.sent} لن يُمس.")
                 if (counts.reviewOrReserved > 0) append("\n${counts.reviewOrReserved} محجوز/قيد المراجعة سيُتخطى.")
                 if (counts.alreadyDisabled > 0) append("\n${counts.alreadyDisabled} معطّل من قبل.")
-                append("\nستصل الحالة إلى SABA في المزامنة التالية، ويمكن إلغاء تعطيل كرت قبل المزامنة فقط.")
+                append("\nستصل الحالة إلى SABA في المزامنة التالية، ويمكن إلغاء تعطيل كرت مباشرة قبل المزامنة، وبعدها بطلب إعادة تفعيل يوافق عليه SABA.")
             }
             AlertDialog.Builder(requireContext())
                 .setTitle("تعطيل كروت الدفعة غير المباعة")
@@ -270,6 +316,34 @@ class VoucherListFragment : Fragment() {
                         val changed = withContext(Dispatchers.IO) { viewModel.disableBatch(batchId) }
                         Toast.makeText(requireContext(), "عُطِّل $changed كرتاً", Toast.LENGTH_LONG).show()
                     }
+                }
+                .setNegativeButton("إلغاء", null)
+                .show()
+        }
+    }
+
+    private fun showReenableRequestConfirmation(batchId: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val counts = withContext(Dispatchers.IO) { viewModel.batchCounts(batchId) }
+            if (_binding == null) return@launch
+            val last = viewModel.lastReenableResult(batchId)
+            val message = buildString {
+                append("التعطيل وصل إلى SABA، فلا تُعاد الكروت من التطبيق مباشرة. سيُرسَل طلب إعادة تفعيل الدفعة كلها (${counts.alreadyDisabled} كرتاً معطّلاً) مع المزامنة التالية.")
+                append("\nيتحقق SABA أولاً: إن كانت صدرت دفعة بديلة عن هذه الكروت أو بيع منها شيء بعد التعطيل، يُرفض الطلب ويصلك السبب هنا.")
+                append("\nإن قُبل الطلب يصل أمر إعادة تفعيل من SABA، فتعود الكروت التي ما تزال معطّلة وغير مباعة فقط إلى متاحة، والمباع ${counts.sent} لن يُمس.")
+                append("\nحتى يصل الرد تبقى الكروت معطّلة وتظهر بحالة «طلب إعادة التفعيل قيد الانتظار».")
+                if (last != null && last.reason.isNotBlank()) {
+                    append("\n\nآخر رد من SABA: ${last.reason}")
+                }
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle("طلب إعادة تفعيل الدفعة")
+                .setMessage(message)
+                .setPositiveButton("إرسال الطلب") { _, _ ->
+                    val queued = viewModel.requestReenable(batchId)
+                    Toast.makeText(requireContext(),
+                        if (queued) "أُرسل طلب إعادة التفعيل، بانتظار رد SABA" else "يوجد طلب إعادة تفعيل قيد الانتظار لهذه الدفعة",
+                        Toast.LENGTH_LONG).show()
                 }
                 .setNegativeButton("إلغاء", null)
                 .show()

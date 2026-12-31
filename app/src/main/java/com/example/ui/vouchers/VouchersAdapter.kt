@@ -16,6 +16,16 @@ class VouchersAdapter(
     private val onOptionsClick: (Voucher, View) -> Unit
 ) : ListAdapter<Voucher, VouchersAdapter.VoucherViewHolder>(VoucherDiffCallback()) {
 
+    // Batches with an in-app re-enable request still awaiting the server
+    // result; their disabled vouchers show the pending state in the list.
+    var pendingReenableBatches: Set<String> = emptySet()
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyDataSetChanged()
+            }
+        }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VoucherViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_voucher, parent, false)
         return VoucherViewHolder(view)
@@ -45,7 +55,12 @@ class VouchersAdapter(
         fun bind(voucher: Voucher) {
             tvVoucherNumber.text = voucher.voucherNumber
             if (voucher.status == 0 || voucher.status == 4) {
-                tvStatus.text = if (voucher.status == 0) "متاح" else "معطّل (استُبدلت دفعته)"
+                tvStatus.text = when {
+                    voucher.status == 0 -> "متاح"
+                    voucher.batchId != null && voucher.batchId in pendingReenableBatches ->
+                        "معطّل — طلب إعادة التفعيل قيد الانتظار"
+                    else -> "معطّل (استُبدلت دفعته)"
+                }
                 tvStatus.setTextColor(itemView.context.getColor(android.R.color.darker_gray))
                 llSentInfo.visibility = View.GONE
             } else {

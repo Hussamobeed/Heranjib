@@ -6,10 +6,12 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Wire format shared with the SABA api (v192) phone sync.
+ * Wire format shared with the SABA api phone sync.
  *
  * Local voucher status: 0 available, 1 sent, 2 review/unknown,
- * 3 reserved (sending), 4 disabled by a batch-replacement command.
+ * 3 reserved (sending), 4 disabled (batch replacement or manual disable;
+ * back to available only via a server enable command, or in-app before
+ * the disable reached SABA).
  */
 object SabaSyncProtocol {
     const val STATUS_AVAILABLE = 0
@@ -45,6 +47,55 @@ object SabaSyncProtocol {
                     .put("disabled", JSONArray(disabledIds.filter(::isUuid)))
                     .put("skipped", JSONArray(skippedIds.filter(::isUuid)))
             )
+
+    /**
+     * Acknowledgement for an enable command (safe re-enable of a disabled
+     * batch). [enabledIds] are the remote ids now available on the phone
+     * (including ones already re-enabled by an earlier delivery of the same
+     * command, so a lost ack does not shrink the result); [skippedIds] were
+     * sold, reserved, under review, or not found locally and were left
+     * untouched. Only a still-disabled voucher may become available again.
+     */
+    fun enableAck(commandId: String, enabledIds: Collection<String>, skippedIds: Collection<String>): JSONObject =
+        JSONObject()
+            .put("id", commandId)
+            .put(
+                "result", JSONObject()
+                    .put("enabled", JSONArray(enabledIds.filter(::isUuid)))
+                    .put("skipped", JSONArray(skippedIds.filter(::isUuid)))
+            )
+
+    /** One server answer to an in-app re-enable request for a batch. */
+    data class ReenableResult(val batchId: String, val accepted: Boolean, val reason: String)
+
+    /**
+     * Parse `reenableResults` from a sync (or poll) response. Tolerant about
+     * field names so a server wording change does not stall sync: the batch
+     * id may be `batchId` or `id`, acceptance `accepted`/`ok`/`success`
+     * (absent means accepted only when no reason is present), and the Arabic
+     * explanation `reason`/`message`/`error`. Entries without a UUID batch
+     * id are dropped.
+     */
+    fun parseReenableResults(response: JSONObject): List<ReenableResult> {
+        val array = response.optJSONArray("reenableResults") ?: return emptyList()
+        val results = mutableListOf<ReenableResult>()
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val batchId = entry.optString("batchId").ifBlank { entry.optString("id") }
+            if (!isUuid(batchId)) continue
+            val reason = entry.optString("reason")
+                .ifBlank { entry.optString("message") }
+                .ifBlank { entry.optString("error") }
+            val accepted = when {
+                entry.has("accepted") -> entry.optBoolean("accepted")
+                entry.has("ok") -> entry.optBoolean("ok")
+                entry.has("success") -> entry.optBoolean("success")
+                else -> reason.isBlank()
+            }
+            results.add(ReenableResult(batchId, accepted, reason))
+        }
+        return results
+    }
 
     /**
      * Full local inventory grouped by category, SABA batch and status.

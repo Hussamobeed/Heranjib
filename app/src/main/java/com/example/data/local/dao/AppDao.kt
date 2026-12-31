@@ -41,6 +41,13 @@ interface AppDao {
     // have issued a replacement, so re-enabling then would double-sell.
     @Query("UPDATE vouchers SET status = 0 WHERE id = :id AND status = 4 AND syncedStatus != 4")
     suspend fun reenableVoucher(id: Long): Int
+    // Server enable command (safe re-enable after the disable reached SABA
+    // and SABA verified no replacement was issued): only a still-disabled
+    // voucher becomes available. Sold (1), review (2) and reserved (3)
+    // vouchers are never touched. syncedStatus stays 4, so the available
+    // status uploads on the same sync run.
+    @Query("UPDATE vouchers SET status = 0 WHERE id = :id AND status = 4")
+    suspend fun enableVoucher(id: Long): Int
     @Query("SELECT * FROM transactions WHERE sabaSynced = 0 ORDER BY id LIMIT :limit")
     suspend fun getTransactionsForSync(limit: Int): List<com.example.data.local.entity.Transaction>
     @Query("UPDATE transactions SET sabaSynced = 1 WHERE id = :id")

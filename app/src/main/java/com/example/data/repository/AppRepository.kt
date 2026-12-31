@@ -56,6 +56,7 @@ class AppRepository(
     suspend fun disableAvailableInBatch(batchId: String): Int = appDao.disableAvailableInBatch(batchId)
     suspend fun getVouchersByBatchId(batchId: String) = appDao.getVouchersByBatchId(batchId)
     suspend fun reenableVoucher(id: Long): Int = appDao.reenableVoucher(id)
+    suspend fun enableVoucher(id: Long): Int = appDao.enableVoucher(id)
 
     suspend fun getSuccessfulPurchasesCount(phone: String): Int = appDao.getSuccessfulPurchasesCount(phone)
     suspend fun getCategoriesBoughtByUser(phone: String): List<String> = appDao.getCategoriesBoughtByUser(phone)
