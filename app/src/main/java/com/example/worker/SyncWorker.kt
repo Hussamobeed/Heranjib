@@ -55,6 +55,14 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                             if(result.reason.isBlank())"" else " — ${result.reason}").take(2000)))
                 }
             }
+            // Batch display metadata (name/profile/price/import date) for
+            // the Settings batch screen. Backfills batches assigned before
+            // 3.5.1; a partial update never erases a known field.
+            suspend fun handleBatchesMeta(response:JSONObject) {
+                for(meta in SabaSyncProtocol.parseBatchesMeta(response)) {
+                    dao.upsertBatchMeta(SabaSyncProtocol.mergeBatchMeta(dao.getBatchMeta(meta.batchId),meta))
+                }
+            }
             try {
                 // Queued in-app re-enable requests ride the first sync; the
                 // phone never re-enables a synced disable by itself. If SABA
@@ -67,9 +75,11 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                 val firstResult=link.request("sync",firstSync)
                 check(firstResult.optBoolean("accepted"))
                 handleReenableResults(firstResult)
+                handleBatchesMeta(firstResult)
                 // Server requests remain pending until every credential is committed locally.
                 val poll=link.request("poll",JSONObject())
                 handleReenableResults(poll)
+                handleBatchesMeta(poll)
                 logsEnabled=poll.optBoolean("logsEnabled")
                 val commands=poll.getJSONArray("commands")
                 for(i in 0 until commands.length()) {
@@ -100,6 +110,17 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                                         check(result.single()!=-1L) { "تعذر حفظ كرت من الدفعة" }
                                     }
                                 }
+                                // Remember how this batch is recognised on the
+                                // Settings batch screen (name/profile/price/date).
+                                val metaBatchId=(0 until users.length()).firstNotNullOfOrNull{j->
+                                    users.getJSONObject(j).optString("batchId").takeIf{SabaSyncProtocol.isUuid(it)}}
+                                    ?:command.optString("batchId").takeIf{SabaSyncProtocol.isUuid(it)}
+                                val firstProfile=(0 until users.length()).firstNotNullOfOrNull{j->
+                                    users.getJSONObject(j).optString("profile").takeIf{it.isNotBlank()}}
+                                SabaSyncProtocol.parseAssignBatchMeta(command,metaBatchId,name,
+                                    command.optInt("price"),users.length(),firstProfile,
+                                    System.currentTimeMillis())?.let{meta->
+                                    dao.upsertBatchMeta(SabaSyncProtocol.mergeBatchMeta(dao.getBatchMeta(meta.batchId),meta))}
                             }
                             check(link.request("sync",empty().put("ack",command.getString("id"))).optBoolean("accepted")) { "لم يؤكد الخادم الاستلام" }
                         }
@@ -233,7 +254,9 @@ class SyncWorker(private val context: Context, params: WorkerParameters): Corout
                     dao.getAllVouchersForBackup(),
                     dao.getAllCategoriesList().associate{it.id to it.name},
                     Instant.now().toString())
-                check(link.request("sync",empty().put("inventoryReady",true).put("inventorySnapshot",snapshot)).optBoolean("accepted"))
+                val finalResult=link.request("sync",empty().put("inventoryReady",true).put("inventorySnapshot",snapshot))
+                check(finalResult.optBoolean("accepted"))
+                handleBatchesMeta(finalResult)
                 dao.getSettingsSync()?.let{dao.updateSettings(it.copy(lastSyncTime=Instant.now().toString()))}
                 Result.success()
             } catch(e:Exception) {

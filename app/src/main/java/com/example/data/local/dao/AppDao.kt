@@ -36,6 +36,27 @@ interface AppDao {
     suspend fun disableAvailableInBatch(batchId: String): Int
     @Query("SELECT * FROM vouchers WHERE batchId = :batchId ORDER BY status ASC, importedAt ASC")
     suspend fun getVouchersByBatchId(batchId: String): List<Voucher>
+    // Legacy no-batch cards of one category, for the batch-management screen.
+    @Query("SELECT * FROM vouchers WHERE (batchId IS NULL OR batchId = '') AND categoryId = :categoryId ORDER BY status ASC, importedAt ASC")
+    suspend fun getVouchersWithoutBatch(categoryId: Long): List<Voucher>
+    // Stop a legacy group: same available-only rule as a real batch.
+    @Query("UPDATE vouchers SET status = 4 WHERE (batchId IS NULL OR batchId = '') AND categoryId = :categoryId AND status = 0")
+    suspend fun disableAvailableWithoutBatch(categoryId: Long): Int
+    // Undo a whole-batch stop only while none of it reached SABA yet
+    // (syncedStatus != 4); after upload re-enabling is a server request.
+    @Query("UPDATE vouchers SET status = 0 WHERE batchId = :batchId AND status = 4 AND syncedStatus != 4")
+    suspend fun reenableBatchBeforeSync(batchId: String): Int
+    @Query("UPDATE vouchers SET status = 0 WHERE (batchId IS NULL OR batchId = '') AND categoryId = :categoryId AND status = 4 AND syncedStatus != 4")
+    suspend fun reenableLegacyBeforeSync(categoryId: Long): Int
+    // Batch display metadata (name/profile/price/import date) for the
+    // Settings batch-management screen; merged in code so a partial
+    // server update never erases a known field with null.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBatchMeta(meta: com.example.data.local.entity.BatchMeta)
+    @Query("SELECT * FROM batch_meta WHERE batchId = :batchId LIMIT 1")
+    suspend fun getBatchMeta(batchId: String): com.example.data.local.entity.BatchMeta?
+    @Query("SELECT * FROM batch_meta")
+    suspend fun getAllBatchMeta(): List<com.example.data.local.entity.BatchMeta>
     // Undo a manual disable only before it reached SABA (syncedStatus != 4):
     // once uploaded the server treats disabled as monotonic and may already
     // have issued a replacement, so re-enabling then would double-sell.

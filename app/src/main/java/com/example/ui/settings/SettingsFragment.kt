@@ -167,6 +167,10 @@ class SettingsFragment : Fragment() {
             }
         }
 
+        binding.btnManageBatches.setOnClickListener {
+            startActivity(Intent(requireContext(), com.example.ui.batches.BatchesActivity::class.java))
+        }
+
         binding.btnViewLogs.setOnClickListener {
             startActivity(Intent(requireContext(), LogsActivity::class.java))
         }

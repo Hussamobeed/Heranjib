@@ -124,58 +124,10 @@ class VoucherListViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
     
-    // Manual in-app disable (same rule as SABA command): available only.
-    // The status change uploads on the next sync (status != syncedStatus),
-    // so the SABA mirror matches; sync is nudged immediately when linked.
-    suspend fun batchCounts(batchId: String): BatchCounts {
-        val list = repository.getVouchersByBatchId(batchId)
-        return BatchCounts(
-            available = list.count { it.status == 0 },
-            sent = list.count { it.status == 1 },
-            reviewOrReserved = list.count { it.status == 2 || it.status == 3 },
-            alreadyDisabled = list.count { it.status == 4 }
-        )
-    }
-
-    suspend fun disableVoucher(voucher: Voucher): Int {
-        val changed = repository.disableVoucher(voucher.id)
-        if (changed == 1) nudgeSync()
-        return changed
-    }
-
-    suspend fun disableBatch(batchId: String): Int {
-        val changed = repository.disableAvailableInBatch(batchId)
-        if (changed > 0) nudgeSync()
-        return changed
-    }
-
-    // Undo only before the disable reached SABA; see AppDao.reenableVoucher.
-    suspend fun reenableVoucher(voucher: Voucher): Int = repository.reenableVoucher(voucher.id)
-
-    // After the disable reached SABA there is no immediate local re-enable:
-    // the request queues for the next sync (reenableRequests) and only a
-    // server enable command flips still-disabled vouchers back. Returns
-    // false when a request for this batch is already pending.
-    fun requestReenable(batchId: String): Boolean {
-        val queued = com.example.integration.ReenableRequestStore(getApplication()).queue(batchId)
-        if (queued) nudgeSync()
-        return queued
-    }
-
+    // Batch stop/re-enable lives in Settings «إدارة الدفعات»; this list
+    // only needs the pending state to label disabled vouchers.
     fun pendingReenableBatches(): Set<String> =
         com.example.integration.ReenableRequestStore(getApplication()).pending()
-
-    fun lastReenableResult(batchId: String?) =
-        com.example.integration.ReenableRequestStore(getApplication()).lastResult(batchId)
-
-    fun takeUnseenReenableResults() =
-        com.example.integration.ReenableRequestStore(getApplication()).takeUnseen()
-
-    private fun nudgeSync() {
-        if (com.example.integration.SabaLink(getApplication()).configured) {
-            com.example.worker.SyncWorker.enqueue(getApplication())
-        }
-    }
 
     suspend fun getVouchersList(): List<Voucher> {
         return repository.getVouchersListByCategory(categoryId)
@@ -190,9 +142,3 @@ data class ImportResult(
 )
 
 
-data class BatchCounts(
-    val available: Int,
-    val sent: Int,
-    val reviewOrReserved: Int,
-    val alreadyDisabled: Int
-)

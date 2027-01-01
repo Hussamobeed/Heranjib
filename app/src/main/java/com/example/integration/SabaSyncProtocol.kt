@@ -1,8 +1,11 @@
 package com.example.integration
 
+import com.example.data.local.entity.BatchMeta
 import com.example.data.local.entity.Voucher
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /**
@@ -96,6 +99,123 @@ object SabaSyncProtocol {
         }
         return results
     }
+
+    private fun optText(entry: JSONObject, vararg keys: String): String? {
+        for (key in keys) {
+            if (!entry.has(key) || entry.isNull(key)) continue
+            val value = entry.optString(key).trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optInt(entry: JSONObject, vararg keys: String): Int? {
+        for (key in keys) {
+            if (!entry.has(key) || entry.isNull(key)) continue
+            val value = entry.opt(key)
+            when (value) {
+                is Number -> return value.toInt()
+                is String -> value.trim().toIntOrNull()?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** Epoch millis from a number (millis or seconds) or an ISO-8601 string. */
+    private fun optEpochMillis(entry: JSONObject, vararg keys: String): Long? {
+        for (key in keys) {
+            if (!entry.has(key) || entry.isNull(key)) continue
+            when (val value = entry.opt(key)) {
+                is Number -> {
+                    val raw = value.toLong()
+                    if (raw <= 0) continue
+                    // Seconds since epoch are ~1.7e9, millis ~1.7e12.
+                    return if (raw < 100_000_000_000L) raw * 1000 else raw
+                }
+                is String -> {
+                    val text = value.trim()
+                    text.toLongOrNull()?.let { raw ->
+                        if (raw > 0) return if (raw < 100_000_000_000L) raw * 1000 else raw
+                    }
+                    runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()?.let { return it }
+                    runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }
+                        .getOrNull()?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun batchMetaFrom(entry: JSONObject, fallbackBatchId: String?): BatchMeta? {
+        val batchId = optText(entry, "batchId", "id") ?: fallbackBatchId
+        if (!isUuid(batchId)) return null
+        return BatchMeta(
+            batchId = batchId!!,
+            name = optText(entry, "name", "batchName"),
+            profile = optText(entry, "profile"),
+            price = optInt(entry, "price", "category"),
+            importedAt = optEpochMillis(entry, "importedAt", "importDate", "createdAt"),
+            quantity = optInt(entry, "quantity", "count")
+        )
+    }
+
+    /**
+     * Parse `batchesMeta` from a sync/poll response: display metadata
+     * (name, profile, price, import date, quantity) for the batches this
+     * phone holds, backfilling batches assigned before the metadata
+     * existed. Tolerant: any field may be null/missing, entries without a
+     * UUID batch id are dropped, and an absent array (older server) is
+     * simply empty.
+     */
+    fun parseBatchesMeta(response: JSONObject): List<BatchMeta> {
+        val array = response.optJSONArray("batchesMeta") ?: return emptyList()
+        val metas = mutableListOf<BatchMeta>()
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            batchMetaFrom(entry, null)?.let { metas.add(it) }
+        }
+        return metas
+    }
+
+    /**
+     * Batch metadata carried by an assign command. The server may put it
+     * in `meta`, in `batch`, or at the top level; whatever is missing
+     * falls back to the command's own category/price, the first user's
+     * profile, the number of users sent, and the arrival time as the
+     * import date. Returns null when the command carries no batch id.
+     */
+    fun parseAssignBatchMeta(
+        command: JSONObject,
+        batchId: String?,
+        category: String,
+        price: Int,
+        userCount: Int,
+        firstProfile: String?,
+        arrivedAtMillis: Long
+    ): BatchMeta? {
+        if (!isUuid(batchId)) return null
+        val source = command.optJSONObject("meta")
+            ?: command.optJSONObject("batch")
+            ?: command
+        val parsed = batchMetaFrom(source, batchId) ?: return null
+        return parsed.copy(
+            profile = parsed.profile ?: firstProfile?.takeIf { it.isNotBlank() },
+            price = parsed.price ?: price.takeIf { it > 0 } ?: category.toIntOrNull(),
+            importedAt = parsed.importedAt ?: arrivedAtMillis,
+            quantity = parsed.quantity ?: userCount.takeIf { it > 0 }
+        )
+    }
+
+    /** A partial server update never erases a known field with null. */
+    fun mergeBatchMeta(existing: BatchMeta?, incoming: BatchMeta): BatchMeta =
+        if (existing == null) incoming else BatchMeta(
+            batchId = incoming.batchId,
+            name = incoming.name ?: existing.name,
+            profile = incoming.profile ?: existing.profile,
+            price = incoming.price ?: existing.price,
+            importedAt = incoming.importedAt ?: existing.importedAt,
+            quantity = incoming.quantity ?: existing.quantity
+        )
 
     /**
      * Full local inventory grouped by category, SABA batch and status.

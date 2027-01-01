@@ -38,6 +38,11 @@
         <activity android:name=".ui.search.CardSearchActivity" android:exported="false" android:label="بحث عن كرت" />
 
         <activity
+            android:name=".ui.batches.BatchesActivity"
+            android:exported="false"
+            android:label="إدارة الدفعات" />
+
+        <activity
             android:name=".ui.settings.LogsActivity"
             android:exported="false"
             android:label="Logs" />
